@@ -158,6 +158,43 @@ fi
 EOF
 }
 
+# macOS-only minimal zsh prompt: ~/parent/dir  branch ❯ + OSC 7 for Rex.
+prompt_integration_block() {
+    cat << 'EOF'
+# Minimal prompt (macOS): ~/dir  branch ❯ + OSC 7 directory reporting for Rex
+autoload -Uz vcs_info add-zsh-hook
+zstyle ':vcs_info:*' enable git
+zstyle ':vcs_info:git:*' formats ' %F{magenta} %b%f'
+zstyle ':vcs_info:git:*' actionformats ' %F{magenta} %b|%a%f'
+setopt PROMPT_SUBST
+
+_dev_env_osc7() {
+  local LC_ALL=C
+  local p="${PWD}" out="" c i
+  for (( i = 1; i <= ${#p}; i++ )); do
+    c="${p[i]}"
+    case "${c}" in
+      [A-Za-z0-9/_.~-]) out+="${c}" ;;
+      *) printf -v c '%%%02X' "'${c}"; out+="${c}" ;;
+    esac
+  done
+  printf '\033]7;file://%s%s\007' "${HOST}" "${out}"
+}
+
+_dev_env_prompt_precmd() {
+  vcs_info
+  _dev_env_osc7
+}
+
+add-zsh-hook -d chpwd _dev_env_osc7 2>/dev/null || true
+add-zsh-hook -d precmd _dev_env_prompt_precmd 2>/dev/null || true
+add-zsh-hook chpwd _dev_env_osc7
+add-zsh-hook precmd _dev_env_prompt_precmd
+
+PROMPT='%F{cyan}%~%f${vcs_info_msg_0_} %(?.%F{green}❯%f.%F{red}❯%f) '
+EOF
+}
+
 starship_integration_block() {
     cat << 'EOF'
 # Starship prompt (Linux)
@@ -305,6 +342,12 @@ build_config_block() {
         starship_block=$'\n'"${starship_block}"$'\n'
     fi
 
+    local prompt_block=""
+    if [[ "${OS_TYPE}" == "macos" ]]; then
+        prompt_block="$(prompt_integration_block)"
+        prompt_block=$'\n'"${prompt_block}"$'\n'
+    fi
+
     cat << EOF
 # >>> dev-env-setup >>>
 # User-local binaries (~/.local/bin)
@@ -353,7 +396,7 @@ export FZF_CTRL_T_OPTS="--preview '\${_FZF_FILE_PREVIEW}' --preview-window=right
 export FZF_ALT_C_OPTS="--preview 'ls -la {}' --preview-window=right:50%:wrap"
 
 ${fzf_block}
-${starship_block}
+${starship_block}${prompt_block}
 # vf — fuzzy-find file(s) with preview and open in nvim
 #   vf            search from cwd
 #   vf <query>    start fzf with a query
