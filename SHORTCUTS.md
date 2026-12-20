@@ -118,7 +118,7 @@ The same keys work identically in Rex panes, tmux panes **and** Neovim splits �
 | `Ctrl-a n` / `Ctrl-a p` | Switch to **Next / Previous** window                                     |
 | `Ctrl-a &`              | **Close** current window                                                 |
 
-> 💡 Windows auto-rename to your current directory name (e.g. `dev-env-setup`, `nvim`, `api`).
+> 💡 Windows auto-rename to your current directory name (e.g. `dotfiles`, `nvim`, `api`).
 
 ### Panes (Splits)
 
@@ -235,7 +235,7 @@ These keymaps work out of the box with no configuration:
 | `Alt + ←`   | **Jump Back** in jump list (`C-o`)             |
 | `Alt + →`   | **Jump Forward** in jump list (`C-i`)          |
 
-> 💡 LSP server configs live in native `lsp/*.lua` directory files (Neovim 0.11+ auto-discovery), no `nvim-lspconfig`. Servers/formatters/linters are installed by `dev-env-setup`'s `install_deps.sh` (not Mason): `pyright`, `ts_ls`, `html`, `cssls`, `tailwindcss`, `jsonls`, `yamlls`, `bashls`, `clangd`, `lua_ls`, `cspell_ls`.
+> 💡 LSP server configs live in native `lsp/*.lua` directory files (Neovim 0.11+ auto-discovery), no `nvim-lspconfig`. Servers/formatters/linters are installed by `dotfiles`'s `install_deps.sh` (not Mason): `pyright`, `ts_ls`, `html`, `cssls`, `tailwindcss`, `jsonls`, `yamlls`, `bashls`, `clangd`, `lua_ls`, `cspell_ls`.
 
 ### ✍️ Autocompletion (native `vim.lsp.completion`, no plugin)
 

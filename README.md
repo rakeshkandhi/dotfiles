@@ -56,8 +56,8 @@ Before running the installer, make sure you have:
 ## ⚡ Quick Start
 
 ```bash
-git clone git@github.com:rakeshkandhi/dev-env-setup.git
-cd dev-env-setup
+git clone git@github.com:rakeshkandhi/dotfiles.git
+cd dotfiles
 ./install.sh
 ```
 
@@ -70,8 +70,8 @@ That's it. One command installs and configures everything.
 ### 1. Clone this repository
 
 ```bash
-git clone git@github.com:rakeshkandhi/dev-env-setup.git
-cd dev-env-setup
+git clone git@github.com:rakeshkandhi/dotfiles.git
+cd dotfiles
 ```
 
 ### 2. Run the installer
@@ -115,7 +115,7 @@ Already installed? Keep everything in sync when configs change.
 ### 1. Navigate to this repo
 
 ```bash
-cd /path/to/dev-env-setup
+cd /path/to/dotfiles
 ```
 
 ### 2. Run the updater
@@ -302,7 +302,7 @@ File and directory pickers (`Ctrl-T`, `Alt-C`, `vf`, `fcd`, and Rex's `Cmd+P` / 
 ## 📁 Directory Structure
 
 ```
-dev-env-setup/
+dotfiles/
 ├── install.sh              # Main installer / updater
 ├── README.md
 ├── LICENSE

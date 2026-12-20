@@ -50,8 +50,8 @@ _err()   { printf '\033[1;31m[ ERR]\033[0m  %s\n' "$*"; }
 FZF_CONFIG_DIR="${HOME}/.config/fzf"
 FZF_IGNORE_FILE="$(cd "${SCRIPT_DIR}/.." && pwd)/fzf/ignore"
 FZF_CACHE_DIR="${HOME}/.cache/fzf"
-BLOCK_START="# >>> dev-env-setup >>>"
-BLOCK_END="# <<< dev-env-setup <<<"
+BLOCK_START="# >>> dotfiles >>>"
+BLOCK_END="# <<< dotfiles <<<"
 
 # Distro-packaged fzf shell scripts (Ubuntu/Debian first)
 FZF_SHELL_SEARCH_PATHS=(
@@ -349,7 +349,7 @@ build_config_block() {
     fi
 
     cat << EOF
-# >>> dev-env-setup >>>
+# >>> dotfiles >>>
 # User-local binaries (~/.local/bin)
 case ":\${PATH}:" in
   *:"\${HOME}/.local/bin":*) ;;
@@ -542,7 +542,7 @@ fkill() {
   echo "\${pids}" | xargs kill -"\${signal}"
   echo "Killed: \$(echo "\${pids}" | tr '\\n' ' ')"
 }
-# <<< dev-env-setup <<<
+# <<< dotfiles <<<
 EOF
 }
 
@@ -559,7 +559,7 @@ upsert_rc_block() {
     printf '%s\n' "${config}" > "${tmp_block}"
 
     if grep -qF "${BLOCK_START}" "${rc_file}"; then
-        _info "Updating existing dev-env-setup configuration in ${rc_file} …"
+        _info "Updating existing dotfiles configuration in ${rc_file} …"
         awk -v start="${BLOCK_START}" -v end="${BLOCK_END}" -v blockfile="${tmp_block}" '
             index($0, start) {
                 printing=0
@@ -573,7 +573,7 @@ upsert_rc_block() {
         mv "${tmp_rc}" "${rc_file}"
         _ok "Updated shell configuration in ${rc_file}"
     else
-        _info "Appending dev-env-setup configuration to ${rc_file} …"
+        _info "Appending dotfiles configuration to ${rc_file} …"
         printf '\n%s\n' "${config}" >> "${rc_file}"
         rm -f "${tmp_rc}"
         _ok "Appended shell configuration to ${rc_file}"

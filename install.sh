@@ -307,7 +307,7 @@ main() {
 
     # Self-update: pull latest changes when in update mode
     if [[ "${UPDATE_MODE}" == true ]]; then
-        _step "Self-Updating dev-env-setup"
+        _step "Self-Updating dotfiles"
         if [[ "${DRY_RUN}" == true ]]; then
             _info "[dry-run] Would run: git -C ${SCRIPT_DIR} pull --rebase"
         else
