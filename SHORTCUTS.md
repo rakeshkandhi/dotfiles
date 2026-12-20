@@ -28,6 +28,56 @@ The same keys work identically in Rex panes, tmux panes **and** Neovim splits �
 | :------- | :---------------------------------------------------------------------- |
 | `Cmd+P`  | Fuzzy-find a file in the focused pane's directory → open in **VS Code** |
 | `Cmd+O`  | Fuzzy-find a file → open in **Neovim** (in the popup)                   |
+| `Cmd+G`  | Toggle **Git Changes** (`rex-git`) floating TUI in the focused directory |
+
+#### Git Changes (`Cmd+G` — `rex-git`)
+
+**Navigation & View**
+
+| Shortcut                       | Action                                                          |
+| :----------------------------- | :-------------------------------------------------------------- |
+| `1` – `6`                      | Jump to panel: `1` Status · `2` Files · `3` Branches · `4` Commits · `5` Stash · `6` Worktrees |
+| `0` / `l` / `→`                | Focus the right-hand diff/preview panel                         |
+| `h` / `←` / `Esc`              | Return from diff/preview to the previous sidebar panel          |
+| `Tab` / `Shift+Tab`            | Cycle through panels `1`–`6`                                    |
+| `j` / `k` / `↓` / `↑`          | Move selection (or scroll when in panel `0`)                    |
+| `g` / `G`                      | Jump to top / bottom                                            |
+| `Ctrl-d` / `Ctrl-u`            | Scroll preview down / up (works from any panel)                 |
+| `d` / `u` / `PgDn` / `PgUp`    | Half-page scroll inside panel `0`                               |
+| `r`                            | Refresh repository state                                        |
+| `q` / `Cmd+G`                  | Quit / toggle closed                                            |
+
+**Global Git Actions (panels `1`–`6`)**
+
+| Shortcut | Action                                                                    |
+| :------- | :------------------------------------------------------------------------ |
+| `f`      | `git fetch --prune`                                                       |
+| `p`      | `git pull --ff-only` _(on panel `5` Stash, pops selected stash)_          |
+| `P`      | `git push`                                                                |
+| `c`      | Commit staged changes (inline message prompt)                             |
+| `s`      | Stash current changes (optional message)                                  |
+| `w`      | Create a new worktree + branch (offers to open in a new Rex tab)          |
+
+**Panel-Specific Actions**
+
+| Panel             | Shortcut          | Action                                                               |
+| :---------------- | :---------------- | :------------------------------------------------------------------- |
+| `[2]-Files`       | `Space` / `Enter` | Stage / unstage file, or expand / collapse folder                    |
+| `[2]-Files`       | `a`               | Stage all / unstage all                                              |
+| `[2]-Files`       | `d`               | Cycle diff mode: `auto` → `unstaged` → `staged` → `head`             |
+| `[2]-Files`       | `x`               | Discard file changes (`y/N` confirm)                                 |
+| `[3]-Branches`    | `Enter` / `Space` | Switch to selected branch                                            |
+| `[3]-Branches`    | `n`               | Create & switch to a new branch                                      |
+| `[3]-Branches`    | `D`               | Delete selected branch (`y/N` confirm)                               |
+| `[4]-Commits`     | `Enter` / `l`     | Inspect selected commit diff in panel `0`                            |
+| `[4]-Commits`     | `y`               | Copy short commit SHA (`pbcopy`)                                     |
+| `[5]-Stash`       | `s`               | Stash current changes                                                |
+| `[5]-Stash`       | `Enter` / `p`     | Pop selected stash                                                   |
+| `[5]-Stash`       | `D`               | Drop selected stash (`y/N` confirm)                                  |
+| `[6]-Worktrees`   | `Enter`           | Open selected worktree in a new Rex tab                              |
+| `[6]-Worktrees`   | `n`               | Create a new worktree + branch (offers to open in a new Rex tab)     |
+| `[6]-Worktrees`   | `D`               | Remove selected worktree (`y/N` confirm; skips current)              |
+| `[6]-Worktrees`   | `y`               | Copy worktree path (`pbcopy`)                                        |
 
 ---
 

@@ -86,6 +86,16 @@ for _, e in ipairs(picker.editors) do
 end
 
 -- ==============================================================================
+-- Git Changes (floating Lazygit-style TUI, zero external packages)
+-- ==============================================================================
+-- Single shortcut toggles scripts/rex-git (Python 3 stdlib curses + git).
+-- Set view = "split" to dock it as a split pane instead of a floating overlay.
+dofile(HOME .. "/.config/rex/git.lua").setup({
+	key = "cmd+g",
+	view = "float",
+})
+
+-- ==============================================================================
 -- Remote Hosts
 -- ==============================================================================
 rex.host({

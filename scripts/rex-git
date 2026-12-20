@@ -1,0 +1,1279 @@
+#!/usr/bin/env python3
+"""rex-git — Single-screen Git TUI using only Python 3 stdlib curses + git.
+
+Zero external packages. Inherits the terminal's light or dark theme via
+curses.use_default_colors(). Designed for Rex floating layers or split panes.
+"""
+
+from __future__ import annotations
+
+import curses
+import os
+import re
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Tuple
+
+
+# ---------------------------------------------------------------------------
+# Data models
+# ---------------------------------------------------------------------------
+
+@dataclass
+class FileEntry:
+    path: str
+    x: str  # index status
+    y: str  # worktree status
+    staged: bool
+    unstaged: bool
+    untracked: bool
+
+    @property
+    def code(self) -> str:
+        if self.untracked:
+            return "??"
+        s = (self.x if self.x != " " else "") + (self.y if self.y != " " else "")
+        return (s or "M")[:2]
+
+
+@dataclass
+class TreeRow:
+    kind: str  # "dir" | "file"
+    label: str
+    depth: int
+    key: str  # dir path or file path
+    file: Optional[FileEntry] = None
+    collapsed: bool = False
+
+
+@dataclass
+class BranchEntry:
+    name: str
+    current: bool
+    upstream: str
+    track: str
+
+
+@dataclass
+class CommitEntry:
+    sha: str
+    subject: str
+    author: str
+    when: str
+
+
+@dataclass
+class StashEntry:
+    ref: str
+    desc: str
+
+
+@dataclass
+class WorktreeEntry:
+    path: str
+    branch: str
+    bare: bool = False
+
+
+@dataclass
+class State:
+    root: str
+    branch: str = "HEAD"
+    oid: str = ""
+    ahead: int = 0
+    behind: int = 0
+    files: List[FileEntry] = field(default_factory=list)
+    collapsed_dirs: set = field(default_factory=set)
+    tree_rows: List[TreeRow] = field(default_factory=list)
+    branches: List[BranchEntry] = field(default_factory=list)
+    commits: List[CommitEntry] = field(default_factory=list)
+    stashes: List[StashEntry] = field(default_factory=list)
+    worktrees: List[WorktreeEntry] = field(default_factory=list)
+
+    active_panel: int = 2  # 0=diff, 1=status, 2=files, 3=branches, 4=commits, 5=stash, 6=worktrees
+    prev_panel: int = 2
+    sel: Dict[int, int] = field(default_factory=lambda: {1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0})
+    scroll: Dict[int, int] = field(default_factory=lambda: {1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0})
+    session_id: Optional[str] = None
+
+    diff_mode: str = "auto"  # "auto" | "unstaged" | "staged" | "head"
+    diff_title: str = "Unstaged changes"
+    diff_lines: List[str] = field(default_factory=list)
+    diff_scroll: int = 0
+    diff_key: str = ""
+
+    cmd_log: str = ""
+    cmd_error: bool = False
+    status_msg: str = ""
+
+
+# ---------------------------------------------------------------------------
+# Git helpers (safe argv lists, no shell interpolation)
+# ---------------------------------------------------------------------------
+
+def run_git(root: str, args: List[str], timeout: int = 15) -> Tuple[bool, str, str]:
+    try:
+        proc = subprocess.run(
+            ["git"] + args,
+            cwd=root,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            errors="replace",
+            timeout=timeout,
+        )
+        return proc.returncode == 0, proc.stdout, proc.stderr
+    except Exception as exc:
+        return False, "", str(exc)
+
+
+def log_git(state: State, args: List[str], timeout: int = 30) -> Tuple[bool, str, str]:
+    state.cmd_log = "git " + " ".join(args)
+    ok, out, err = run_git(state.root, args, timeout=timeout)
+    if not ok:
+        first = (err.strip() or out.strip() or "command failed").splitlines()[0]
+        state.cmd_log = f"{state.cmd_log}  → {first}"
+        state.cmd_error = True
+    else:
+        state.cmd_error = False
+    return ok, out, err
+
+
+def find_repo_root(start: str) -> Optional[str]:
+    ok, out, _ = run_git(start, ["rev-parse", "--show-toplevel"], timeout=5)
+    if not ok:
+        return None
+    return out.strip() or None
+
+
+def parse_status_z(stdout: str) -> List[FileEntry]:
+    tokens = [t for t in stdout.split("\0") if t]
+    files: List[FileEntry] = []
+    i = 0
+    while i < len(tokens):
+        entry = tokens[i]
+        if len(entry) >= 4:
+            x, y, path = entry[0], entry[1], entry[3:]
+            if x in ("R", "C") or y in ("R", "C"):
+                i += 1
+            untracked = x == "?" and y == "?"
+            staged = x not in (" ", "?")
+            unstaged = y not in (" ", "?")
+            files.append(
+                FileEntry(
+                    path=path,
+                    x=x,
+                    y=y,
+                    staged=staged,
+                    unstaged=unstaged,
+                    untracked=untracked,
+                )
+            )
+        i += 1
+    files.sort(key=lambda f: f.path.lower())
+    return files
+
+
+def build_tree_rows(files: List[FileEntry], collapsed: set) -> List[TreeRow]:
+    # Build nested dict tree: node = {"dirs": {name: node}, "files": [FileEntry]}
+    root_node: dict = {"dirs": {}, "files": []}
+    for f in files:
+        parts = f.path.split("/")
+        cur = root_node
+        for seg in parts[:-1]:
+            cur = cur["dirs"].setdefault(seg, {"dirs": {}, "files": []})
+        cur["files"].append(f)
+
+    rows: List[TreeRow] = []
+
+    def emit(node: dict, prefix: str, depth: int) -> None:
+        for name in sorted(node["dirs"].keys(), key=str.lower):
+            child = node["dirs"][name]
+            dir_key = f"{prefix}/{name}" if prefix else name
+            label = name
+            # Collapse single-child directory chains (e.g., src/components/ui)
+            while not child["files"] and len(child["dirs"]) == 1:
+                next_name = next(iter(child["dirs"].keys()))
+                child = child["dirs"][next_name]
+                dir_key = f"{dir_key}/{next_name}"
+                label = f"{label}/{next_name}"
+            is_collapsed = dir_key in collapsed
+            rows.append(
+                TreeRow(
+                    kind="dir",
+                    label=label,
+                    depth=depth,
+                    key=dir_key,
+                    collapsed=is_collapsed,
+                )
+            )
+            if not is_collapsed:
+                emit(child, dir_key, depth + 1)
+        for f in sorted(node["files"], key=lambda x: x.path.lower()):
+            rows.append(
+                TreeRow(
+                    kind="file",
+                    label=os.path.basename(f.path),
+                    depth=depth,
+                    key=f.path,
+                    file=f,
+                )
+            )
+
+    emit(root_node, "", 0)
+    return rows
+
+
+def parse_worktrees(stdout: str) -> List[WorktreeEntry]:
+    result: List[WorktreeEntry] = []
+    cur: Optional[WorktreeEntry] = None
+    for line in stdout.splitlines():
+        if line.startswith("worktree "):
+            if cur and not cur.bare:
+                result.append(cur)
+            cur = WorktreeEntry(path=line[9:].strip(), branch="(detached)")
+        elif cur:
+            if line.startswith("branch refs/heads/"):
+                cur.branch = line[len("branch refs/heads/") :].strip()
+            elif line == "bare":
+                cur.bare = True
+    if cur and not cur.bare:
+        result.append(cur)
+    return result
+
+
+def refresh_state(state: State) -> None:
+    # Branch + ahead/behind
+    ok, out, _ = run_git(state.root, ["status", "--porcelain=v2", "--branch"], timeout=5)
+    branch, oid, ahead, behind = "HEAD", "", 0, 0
+    if ok:
+        for line in out.splitlines():
+            if line.startswith("# branch.head "):
+                branch = line[len("# branch.head ") :].strip()
+            elif line.startswith("# branch.oid "):
+                oid = line[len("# branch.oid ") :].strip()[:7]
+            elif line.startswith("# branch.ab "):
+                m = re.search(r"\+(\d+)\s+-(\d+)", line)
+                if m:
+                    ahead, behind = int(m.group(1)), int(m.group(2))
+        if branch == "(detached)":
+            branch = f"@{oid}" if oid else "detached"
+    state.branch = branch
+    state.oid = oid
+    state.ahead = ahead
+    state.behind = behind
+
+    # Files
+    ok, out, _ = run_git(state.root, ["status", "--porcelain=v1", "-z"], timeout=5)
+    state.files = parse_status_z(out) if ok else []
+    state.tree_rows = build_tree_rows(state.files, state.collapsed_dirs)
+
+    # Branches
+    ok, out, _ = run_git(
+        state.root,
+        [
+            "for-each-ref",
+            "--sort=-committerdate",
+            "--format=%(HEAD)\t%(refname:short)\t%(upstream:short)\t%(upstream:trackshort)",
+            "refs/heads",
+        ],
+        timeout=5,
+    )
+    branches: List[BranchEntry] = []
+    if ok:
+        for line in out.splitlines():
+            parts = line.split("\t")
+            if len(parts) >= 2:
+                branches.append(
+                    BranchEntry(
+                        current=(parts[0].strip() == "*"),
+                        name=parts[1],
+                        upstream=parts[2] if len(parts) > 2 else "",
+                        track=parts[3] if len(parts) > 3 else "",
+                    )
+                )
+    state.branches = branches
+
+    # Commits
+    ok, out, _ = run_git(
+        state.root,
+        ["log", "-n", "80", "--pretty=format:%h\t%s\t%an\t%ar"],
+        timeout=5,
+    )
+    commits: List[CommitEntry] = []
+    if ok:
+        for line in out.splitlines():
+            parts = line.split("\t")
+            if len(parts) >= 4:
+                commits.append(
+                    CommitEntry(sha=parts[0], subject=parts[1], author=parts[2], when=parts[3])
+                )
+    state.commits = commits
+
+    # Stashes
+    ok, out, _ = run_git(state.root, ["stash", "list"], timeout=5)
+    stashes: List[StashEntry] = []
+    if ok:
+        for line in out.splitlines():
+            m = re.match(r"^(stash@\{\d+\}):\s*(.*)$", line)
+            if m:
+                stashes.append(StashEntry(ref=m.group(1), desc=m.group(2)))
+    state.stashes = stashes
+
+    # Worktrees
+    ok, out, _ = run_git(state.root, ["worktree", "list", "--porcelain"], timeout=5)
+    state.worktrees = parse_worktrees(out) if ok else []
+
+    # Clamp selections
+    for panel, count in [
+        (1, max(1, len(state.worktrees))),
+        (2, len(state.tree_rows)),
+        (3, len(state.branches)),
+        (4, len(state.commits)),
+        (5, len(state.stashes)),
+        (6, len(state.worktrees)),
+    ]:
+        if count == 0:
+            state.sel[panel] = 0
+        else:
+            state.sel[panel] = max(0, min(state.sel[panel], count - 1))
+
+    update_diff(state, force=True)
+
+
+def panel_count(state: State, panel: int) -> int:
+    if panel == 1:
+        return len(state.worktrees)
+    if panel == 2:
+        return len(state.tree_rows)
+    if panel == 3:
+        return len(state.branches)
+    if panel == 4:
+        return len(state.commits)
+    if panel == 5:
+        return len(state.stashes)
+    if panel == 6:
+        return len(state.worktrees)
+    return 0
+
+
+def read_untracked_preview(root: str, rel_path: str, limit: int = 400) -> List[str]:
+    full = os.path.join(root, rel_path)
+    try:
+        with open(full, "r", encoding="utf-8", errors="replace") as fh:
+            lines = []
+            for idx, line in enumerate(fh):
+                if idx >= limit:
+                    lines.append("... (truncated)")
+                    break
+                lines.append("+" + line.rstrip("\n"))
+            return lines if lines else ["(empty file)"]
+    except Exception as exc:
+        return [f"(cannot read file: {exc})"]
+
+
+def update_diff(state: State, force: bool = False) -> None:
+    src = state.prev_panel if state.active_panel == 0 else state.active_panel
+    key = f"{src}:{state.sel.get(src, 0)}:{state.diff_mode}"
+    if not force and key == state.diff_key:
+        return
+    state.diff_key = key
+
+    title = "Preview"
+    lines: List[str] = []
+
+    if src == 1:
+        title = "Repository status"
+        ok, out, _ = run_git(state.root, ["status", "-sb"], timeout=5)
+        lines = out.splitlines() if ok else ["(status unavailable)"]
+        if state.worktrees:
+            lines.append("")
+            lines.append(f"Worktrees ({len(state.worktrees)}):")
+            for wt in state.worktrees:
+                marker = "*" if os.path.realpath(wt.path) == os.path.realpath(state.root) else " "
+                lines.append(f" {marker} {wt.branch}  {wt.path}")
+
+    elif src == 2:
+        if not state.tree_rows:
+            title = "Working tree"
+            lines = ["Working tree clean.", "", "No staged or unstaged changes."]
+        else:
+            row = state.tree_rows[state.sel[2]]
+            if row.kind == "dir":
+                title = f"Directory: {row.key}"
+                ok, out, _ = run_git(state.root, ["diff", "--stat", "--", row.key], timeout=5)
+                lines = out.splitlines() if (ok and out.strip()) else ["Press Enter/Space to expand or collapse."]
+            else:
+                f = row.file
+                assert f is not None
+                if f.untracked:
+                    title = f"Untracked: {f.path}"
+                    lines = read_untracked_preview(state.root, f.path)
+                else:
+                    mode = state.diff_mode
+                    if mode == "auto":
+                        if f.unstaged:
+                            mode = "unstaged"
+                        elif f.staged:
+                            mode = "staged"
+                        else:
+                            mode = "head"
+                    if mode == "staged":
+                        title = "Staged changes"
+                        ok, out, _ = run_git(state.root, ["diff", "--staged", "--", f.path], timeout=5)
+                    elif mode == "head":
+                        title = "Changes vs HEAD"
+                        ok, out, _ = run_git(state.root, ["diff", "HEAD", "--", f.path], timeout=5)
+                    else:
+                        title = "Unstaged changes"
+                        ok, out, _ = run_git(state.root, ["diff", "--", f.path], timeout=5)
+                    lines = out.splitlines() if (ok and out.strip()) else ["(no diff for this mode — press d to cycle)"]
+
+    elif src == 3:
+        if not state.branches:
+            title = "Branches"
+            lines = ["(no local branches)"]
+        else:
+            b = state.branches[state.sel[3]]
+            title = f"Branch: {b.name}"
+            ok, out, _ = run_git(
+                state.root,
+                ["log", "-n", "40", "--oneline", "--graph", "--decorate", b.name],
+                timeout=5,
+            )
+            lines = out.splitlines() if ok else ["(log unavailable)"]
+
+    elif src == 4:
+        if not state.commits:
+            title = "Commits"
+            lines = ["(no commits yet)"]
+        else:
+            c = state.commits[state.sel[4]]
+            title = f"Commit: {c.sha}"
+            ok, out, _ = run_git(state.root, ["show", "--stat", "--patch", c.sha], timeout=8)
+            lines = out.splitlines() if ok else ["(show unavailable)"]
+
+    elif src == 5:
+        if not state.stashes:
+            title = "Stash"
+            lines = ["No stashes saved.", "", "Press s to stash current changes."]
+        else:
+            s = state.stashes[state.sel[5]]
+            title = f"Stash: {s.ref}"
+            ok, out, _ = run_git(state.root, ["stash", "show", "-p", s.ref], timeout=8)
+            lines = out.splitlines() if (ok and out.strip()) else ["(empty stash)"]
+
+    elif src == 6:
+        if not state.worktrees:
+            title = "Worktrees"
+            lines = ["No worktrees found.", "", "Press n (or w) to create one."]
+        else:
+            wt = state.worktrees[state.sel[6]]
+            is_cur = os.path.realpath(wt.path) == os.path.realpath(state.root)
+            title = f"Worktree: {wt.branch}" + (" (current)" if is_cur else "")
+            lines = [f"Path: {wt.path}", ""]
+            ok, out, _ = run_git(wt.path, ["status", "-sb"], timeout=5)
+            lines.append("Status:")
+            lines.extend(out.splitlines() if ok else ["(status unavailable)"])
+            ok2, out2, _ = run_git(
+                wt.path,
+                ["log", "-n", "15", "--oneline", "--decorate"],
+                timeout=5,
+            )
+            lines.append("")
+            lines.append("Recent commits:")
+            lines.extend(out2.splitlines() if ok2 else ["(log unavailable)"])
+
+    state.diff_title = title
+    state.diff_lines = lines
+    state.diff_scroll = 0
+
+
+# ---------------------------------------------------------------------------
+# Drawing helpers
+# ---------------------------------------------------------------------------
+
+C_DEFAULT = 0
+C_ACTIVE = 1
+C_DIM = 2
+C_GREEN = 3
+C_RED = 4
+C_CYAN = 5
+C_YELLOW = 6
+C_MAGENTA = 7
+C_SEL = 8
+
+
+def init_colors() -> None:
+    if not curses.has_colors():
+        return
+    curses.start_color()
+    curses.use_default_colors()
+    curses.init_pair(C_ACTIVE, curses.COLOR_GREEN, -1)
+    curses.init_pair(C_DIM, curses.COLOR_WHITE, -1)
+    curses.init_pair(C_GREEN, curses.COLOR_GREEN, -1)
+    curses.init_pair(C_RED, curses.COLOR_RED, -1)
+    curses.init_pair(C_CYAN, curses.COLOR_CYAN, -1)
+    curses.init_pair(C_YELLOW, curses.COLOR_YELLOW, -1)
+    curses.init_pair(C_MAGENTA, curses.COLOR_MAGENTA, -1)
+    curses.init_pair(C_SEL, curses.COLOR_CYAN, -1)
+
+
+def safe_add(win: curses.window, y: int, x: int, text: str, attr: int = 0) -> None:
+    h, w = win.getmaxyx()
+    if y < 0 or y >= h or x >= w:
+        return
+    max_len = w - x
+    if max_len <= 0:
+        return
+    # Avoid writing into the bottom-right corner cell (raises curses.error).
+    if y == h - 1 and x + len(text) >= w:
+        max_len = w - x - 1
+    if max_len <= 0:
+        return
+    try:
+        win.addnstr(y, x, text, max_len, attr)
+    except curses.error:
+        pass
+
+
+def draw_box(
+    win: curses.window,
+    y: int,
+    x: int,
+    h: int,
+    w: int,
+    title: str,
+    footer: str = "",
+    active: bool = False,
+) -> None:
+    if h < 2 or w < 4:
+        return
+    b_attr = curses.color_pair(C_ACTIVE) | curses.A_BOLD if active else curses.color_pair(C_DIM) | curses.A_DIM
+    t_attr = curses.color_pair(C_ACTIVE) | curses.A_BOLD if active else curses.color_pair(C_DIM)
+
+    # Top border
+    safe_add(win, y, x, "┌" + "─" * (w - 2) + "┐", b_attr)
+    if title:
+        t = f" {title[: max(1, w - 4)]} "
+        safe_add(win, y, x + 1, t, t_attr)
+
+    # Sides (skip interior if collapsed to 2 rows)
+    for row in range(y + 1, y + h - 1):
+        safe_add(win, row, x, "│", b_attr)
+        safe_add(win, row, x + w - 1, "│", b_attr)
+
+    # Bottom border
+    safe_add(win, y + h - 1, x, "└" + "─" * (w - 2) + "┘", b_attr)
+    if footer:
+        f = f" {footer} "
+        fx = max(x + 1, x + w - 1 - len(f))
+        safe_add(win, y + h - 1, fx, f[: max(0, w - 2)], b_attr)
+
+
+def diff_line_attr(line: str) -> int:
+    if line.startswith("diff --git") or line.startswith("index ") or line.startswith("---") or line.startswith("+++"):
+        return curses.A_BOLD
+    if line.startswith("@@"):
+        return curses.color_pair(C_CYAN)
+    if line.startswith("+") and not line.startswith("+++"):
+        return curses.color_pair(C_GREEN)
+    if line.startswith("-") and not line.startswith("---"):
+        return curses.color_pair(C_RED)
+    if line.startswith("commit "):
+        return curses.color_pair(C_YELLOW) | curses.A_BOLD
+    return curses.A_NORMAL
+
+
+def footer_counter(sel: int, total: int) -> str:
+    if total == 0:
+        return "0 of 0"
+    return f"{sel + 1} of {total}"
+
+
+def layout_left_panels(total_h: int, active_panel: int) -> List[Tuple[int, int, int]]:
+    """Return [(panel_id, y, height)] for panels 1..6 in accordion style."""
+    ids = [1, 2, 3, 4, 5, 6]
+    # Compact fallback so all 6 panels stay visible in shorter panes.
+    base_h = 2 if total_h < 22 else 3
+    focus_id = active_panel if active_panel in ids else 2
+    inactive_total = base_h * (len(ids) - 1)
+    active_h = max(3, total_h - inactive_total)
+    if inactive_total + active_h > total_h:
+        base_h = 2
+        active_h = max(2, total_h - base_h * (len(ids) - 1))
+
+    y = 0
+    layout = []
+    for pid in ids:
+        ph = active_h if pid == focus_id else base_h
+        layout.append((pid, y, ph))
+        y += ph
+    return layout
+
+
+def render_panel_lines(state: State, pid: int, inner_w: int) -> List[Tuple[str, int]]:
+    rows: List[Tuple[str, int]] = []
+    if pid == 1:
+        ab = ""
+        if state.ahead or state.behind:
+            ab = f"  ↑{state.ahead} ↓{state.behind}"
+        repo_name = os.path.basename(state.root)
+        rows.append((f"{repo_name} · {state.branch}{ab}", curses.color_pair(C_GREEN) | curses.A_BOLD))
+        staged = sum(1 for f in state.files if f.staged)
+        unstaged = sum(1 for f in state.files if f.unstaged)
+        untracked = sum(1 for f in state.files if f.untracked)
+        summary = f"S:{staged}  U:{unstaged}  ?:{untracked}  WT:{len(state.worktrees)}"
+        rows.append((summary, curses.color_pair(C_CYAN)))
+        for wt in state.worktrees:
+            cur = "●" if os.path.realpath(wt.path) == os.path.realpath(state.root) else "○"
+            rows.append((f"{cur} {wt.branch}", curses.A_NORMAL))
+
+    elif pid == 2:
+        if not state.tree_rows:
+            rows.append(("Working tree clean", curses.color_pair(C_DIM) | curses.A_DIM))
+        for r in state.tree_rows:
+            indent = "  " * r.depth
+            if r.kind == "dir":
+                arrow = "▸" if r.collapsed else "▾"
+                rows.append((f"{indent}{arrow} {r.label}", curses.A_BOLD))
+            else:
+                f = r.file
+                assert f is not None
+                if f.staged and f.unstaged:
+                    attr = curses.color_pair(C_YELLOW)
+                elif f.staged:
+                    attr = curses.color_pair(C_GREEN)
+                else:
+                    attr = curses.color_pair(C_RED)
+                rows.append((f"{indent}{f.code:>2} {r.label}", attr))
+
+    elif pid == 3:
+        if not state.branches:
+            rows.append(("(no branches)", curses.color_pair(C_DIM) | curses.A_DIM))
+        for b in state.branches:
+            mark = "* " if b.current else "  "
+            extra = f" {b.track}" if b.track else ""
+            attr = curses.color_pair(C_GREEN) | curses.A_BOLD if b.current else curses.A_NORMAL
+            rows.append((f"{mark}{b.name}{extra}", attr))
+
+    elif pid == 4:
+        if not state.commits:
+            rows.append(("(no commits)", curses.color_pair(C_DIM) | curses.A_DIM))
+        for c in state.commits:
+            rows.append((f"{c.sha} {c.subject}", curses.A_NORMAL))
+
+    elif pid == 5:
+        if not state.stashes:
+            rows.append(("(no stashes)", curses.color_pair(C_DIM) | curses.A_DIM))
+        for s in state.stashes:
+            rows.append((f"{s.ref} {s.desc}", curses.A_NORMAL))
+
+    elif pid == 6:
+        if not state.worktrees:
+            rows.append(("(no worktrees)", curses.color_pair(C_DIM) | curses.A_DIM))
+        for wt in state.worktrees:
+            is_cur = os.path.realpath(wt.path) == os.path.realpath(state.root)
+            mark = "● " if is_cur else "○ "
+            attr = curses.color_pair(C_GREEN) | curses.A_BOLD if is_cur else curses.A_NORMAL
+            rows.append((f"{mark}{wt.branch}  ({os.path.basename(wt.path)})", attr))
+
+    return [(txt[: max(1, inner_w)], attr) for txt, attr in rows]
+
+
+def context_hints(panel: int) -> str:
+    if panel == 0:
+        return "j/k: scroll | d/u: page | g/G: top/end | h/Esc: back | q: quit"
+    if panel == 1:
+        return "f: fetch | p: pull | P: push | w: new worktree | r: refresh | q: quit"
+    if panel == 2:
+        return "Space: stage | a: all | d: mode | c: commit | x: discard | s: stash | q: quit"
+    if panel == 3:
+        return "Enter: switch | n: new | D: delete | f: fetch | p/P: pull/push | q: quit"
+    if panel == 4:
+        return "Enter/l: inspect | y: copy sha | r: refresh | q: quit"
+    if panel == 5:
+        return "s: push | Enter/p: pop | D: drop | r: refresh | q: quit"
+    if panel == 6:
+        return "Enter: open tab | n: new | D: remove | y: copy path | r: refresh | q: quit"
+    return "q: quit"
+
+
+def draw(win: curses.window, state: State) -> None:
+    win.erase()
+    h, w = win.getmaxyx()
+    if h < 8 or w < 40:
+        safe_add(win, 0, 0, "Window too small for rex-git (need >= 40x8).", curses.color_pair(C_RED))
+        win.refresh()
+        return
+
+    body_h = h - 1  # reserve bottom line for hints / prompts
+    left_w = max(26, min(46, int(w * 0.34)))
+    right_x = left_w
+    right_w = w - left_w
+
+    # Left accordion panels
+    panels = layout_left_panels(body_h, state.active_panel)
+    titles = {
+        1: "[1]-Status",
+        2: "[2]-Files - Worktree",
+        3: "[3]-Local branches",
+        4: "[4]-Commits",
+        5: "[5]-Stash",
+        6: "[6]-Worktrees",
+    }
+    for pid, py, ph in panels:
+        is_active = state.active_panel == pid
+        total = panel_count(state, pid)
+        sel_idx = state.sel.get(pid, 0)
+        footer = footer_counter(sel_idx, total) if pid != 1 else ""
+        draw_box(win, py, 0, ph, left_w, titles[pid], footer=footer, active=is_active)
+
+        inner_h = ph - 2
+        inner_w = left_w - 2
+        if inner_h <= 0:
+            continue
+
+        lines = render_panel_lines(state, pid, inner_w)
+        # Keep selection visible
+        if is_active and pid in (2, 3, 4, 5, 6):
+            if sel_idx < state.scroll[pid]:
+                state.scroll[pid] = sel_idx
+            elif sel_idx >= state.scroll[pid] + inner_h:
+                state.scroll[pid] = sel_idx - inner_h + 1
+        start = state.scroll[pid] if pid in (2, 3, 4, 5, 6) else 0
+        if not is_active and pid in (2, 3, 4, 5, 6) and inner_h == 1:
+            start = max(0, min(sel_idx, max(0, len(lines) - 1)))
+
+        for i in range(inner_h):
+            idx = start + i
+            if idx >= len(lines):
+                break
+            text, attr = lines[idx]
+            if pid in (2, 3, 4, 5, 6) and idx == sel_idx:
+                if is_active:
+                    attr = curses.A_REVERSE | curses.A_BOLD
+                else:
+                    attr = attr | curses.A_BOLD
+            padded = text.ljust(inner_w) if (pid in (2, 3, 4, 5, 6) and idx == sel_idx and is_active) else text
+            safe_add(win, py + 1 + i, 1, padded, attr)
+
+    # Right column: diff/preview + command log
+    cmd_h = 3 if body_h >= 10 else 0
+    diff_h = body_h - cmd_h
+    draw_box(
+        win,
+        0,
+        right_x,
+        diff_h,
+        right_w,
+        f"[0]-{state.diff_title}",
+        footer=f"{state.diff_scroll + 1}/{max(1, len(state.diff_lines))}" if len(state.diff_lines) > 0 else "",
+        active=(state.active_panel == 0),
+    )
+
+    inner_dh = diff_h - 2
+    inner_dw = right_w - 2
+    total_dl = len(state.diff_lines)
+    max_scroll = max(0, total_dl - max(1, inner_dh))
+    state.diff_scroll = max(0, min(state.diff_scroll, max_scroll))
+
+    for i in range(max(0, inner_dh)):
+        idx = state.diff_scroll + i
+        if idx >= total_dl:
+            break
+        line = state.diff_lines[idx]
+        # Replace tabs so alignment stays clean.
+        line = line.expandtabs(4)
+        safe_add(win, 1 + i, right_x + 1, line[:inner_dw], diff_line_attr(line))
+
+    # Minimal scrollbar indicator on right border
+    if inner_dh > 0 and total_dl > inner_dh:
+        thumb_h = max(1, int(inner_dh * inner_dh / total_dl))
+        thumb_y = int((inner_dh - thumb_h) * state.diff_scroll / max(1, max_scroll))
+        for i in range(thumb_h):
+            safe_add(win, 1 + thumb_y + i, right_x + right_w - 1, "█", curses.color_pair(C_CYAN))
+
+    if cmd_h > 0:
+        draw_box(win, diff_h, right_x, cmd_h, right_w, "Command log", active=False)
+        log_attr = curses.color_pair(C_RED) if state.cmd_error else curses.color_pair(C_DIM)
+        safe_add(win, diff_h + 1, right_x + 1, state.cmd_log[: right_w - 2], log_attr)
+
+    # Bottom bar: status message or context hints
+    bar_text = state.status_msg if state.status_msg else context_hints(state.active_panel)
+    bar_attr = curses.color_pair(C_YELLOW) | curses.A_BOLD if state.status_msg else curses.color_pair(C_CYAN)
+    safe_add(win, h - 1, 1, bar_text[: max(1, w - 2)], bar_attr)
+
+    win.refresh()
+
+
+# ---------------------------------------------------------------------------
+# Inline bottom-bar prompts
+# ---------------------------------------------------------------------------
+
+def prompt_text(win: curses.window, label: str, initial: str = "") -> Optional[str]:
+    h, w = win.getmaxyx()
+    curses.curs_set(1)
+    buf = list(initial)
+    try:
+        while True:
+            safe_add(win, h - 1, 0, " " * (w - 1), curses.A_NORMAL)
+            prefix = f" {label}: "
+            safe_add(win, h - 1, 0, prefix, curses.color_pair(C_CYAN) | curses.A_BOLD)
+            avail = max(1, w - len(prefix) - 2)
+            text = "".join(buf)
+            shown = text[-avail:]
+            safe_add(win, h - 1, len(prefix), shown, curses.A_NORMAL)
+            win.move(h - 1, min(w - 2, len(prefix) + len(shown)))
+            win.refresh()
+            ch = win.get_wch()
+            if ch in ("\n", "\r", curses.KEY_ENTER):
+                return "".join(buf).strip()
+            if ch == "\x1b":  # Esc
+                return None
+            if ch in ("\x7f", "\b", curses.KEY_BACKSPACE):
+                if buf:
+                    buf.pop()
+            elif isinstance(ch, str) and ch.isprintable():
+                buf.append(ch)
+    finally:
+        curses.curs_set(0)
+
+
+def prompt_confirm(win: curses.window, question: str) -> bool:
+    h, w = win.getmaxyx()
+    safe_add(win, h - 1, 0, " " * (w - 1), curses.A_NORMAL)
+    safe_add(win, h - 1, 1, f"{question} [y/N] ", curses.color_pair(C_YELLOW) | curses.A_BOLD)
+    win.refresh()
+    ch = win.get_wch()
+    return ch in ("y", "Y")
+
+
+# ---------------------------------------------------------------------------
+# Actions
+# ---------------------------------------------------------------------------
+
+def stage_toggle_selected(state: State) -> None:
+    if not state.tree_rows:
+        return
+    row = state.tree_rows[state.sel[2]]
+    if row.kind == "dir":
+        if row.key in state.collapsed_dirs:
+            state.collapsed_dirs.remove(row.key)
+        else:
+            state.collapsed_dirs.add(row.key)
+        state.tree_rows = build_tree_rows(state.files, state.collapsed_dirs)
+        update_diff(state, force=True)
+        return
+    f = row.file
+    assert f is not None
+    if f.unstaged or f.untracked:
+        log_git(state, ["add", "--", f.path])
+    elif f.staged:
+        log_git(state, ["restore", "--staged", "--", f.path])
+    refresh_state(state)
+
+
+def stage_toggle_all(state: State) -> None:
+    if not state.files:
+        return
+    any_unstaged = any(f.unstaged or f.untracked for f in state.files)
+    if any_unstaged:
+        log_git(state, ["add", "-A"])
+    else:
+        log_git(state, ["restore", "--staged", "."])
+    refresh_state(state)
+
+
+def do_commit(win: curses.window, state: State) -> None:
+    if not any(f.staged for f in state.files):
+        state.status_msg = "Nothing staged — press Space or a first."
+        return
+    msg = prompt_text(win, "Commit message")
+    if not msg:
+        return
+    ok, _, _ = log_git(state, ["commit", "-m", msg])
+    if ok:
+        state.status_msg = f"Committed: {msg}"
+    refresh_state(state)
+
+
+def do_discard(win: curses.window, state: State) -> None:
+    if not state.tree_rows:
+        return
+    row = state.tree_rows[state.sel[2]]
+    if row.kind != "file" or not row.file:
+        return
+    f = row.file
+    if not prompt_confirm(win, f"Discard changes in {f.path}?"):
+        return
+    if f.untracked:
+        full = os.path.join(state.root, f.path)
+        try:
+            os.remove(full)
+            state.cmd_log = f"rm {f.path}"
+            state.cmd_error = False
+        except Exception as exc:
+            state.cmd_log = f"rm {f.path} → {exc}"
+            state.cmd_error = True
+    elif f.staged and not f.unstaged:
+        log_git(state, ["restore", "--staged", "--worktree", "--", f.path])
+    else:
+        log_git(state, ["restore", "--", f.path])
+    refresh_state(state)
+
+
+def do_branch_switch(state: State) -> None:
+    if not state.branches:
+        return
+    b = state.branches[state.sel[3]]
+    if b.current:
+        return
+    ok, _, _ = log_git(state, ["switch", b.name])
+    if ok:
+        state.status_msg = f"Switched to {b.name}"
+    refresh_state(state)
+
+
+def do_branch_new(win: curses.window, state: State) -> None:
+    name = prompt_text(win, "New branch")
+    if not name:
+        return
+    ok, _, _ = log_git(state, ["switch", "-c", name])
+    if ok:
+        state.status_msg = f"Created & switched to {name}"
+    refresh_state(state)
+
+
+def do_branch_delete(win: curses.window, state: State) -> None:
+    if not state.branches:
+        return
+    b = state.branches[state.sel[3]]
+    if b.current:
+        state.status_msg = "Cannot delete the current branch."
+        return
+    if not prompt_confirm(win, f"Delete branch {b.name}?"):
+        return
+    ok, _, _ = log_git(state, ["branch", "-d", b.name])
+    if ok:
+        state.status_msg = f"Deleted {b.name}"
+    refresh_state(state)
+
+
+def do_stash_push(win: curses.window, state: State) -> None:
+    msg = prompt_text(win, "Stash message (optional)")
+    if msg is None:
+        return
+    args = ["stash", "push"]
+    if msg:
+        args += ["-m", msg]
+    ok, _, _ = log_git(state, args)
+    if ok:
+        state.status_msg = "Changes stashed"
+    refresh_state(state)
+
+
+def do_stash_pop(state: State) -> None:
+    if not state.stashes:
+        return
+    s = state.stashes[state.sel[5]]
+    ok, _, _ = log_git(state, ["stash", "pop", s.ref])
+    if ok:
+        state.status_msg = f"Popped {s.ref}"
+    refresh_state(state)
+
+
+def do_stash_drop(win: curses.window, state: State) -> None:
+    if not state.stashes:
+        return
+    s = state.stashes[state.sel[5]]
+    if not prompt_confirm(win, f"Drop {s.ref}?"):
+        return
+    ok, _, _ = log_git(state, ["stash", "drop", s.ref])
+    if ok:
+        state.status_msg = f"Dropped {s.ref}"
+    refresh_state(state)
+
+
+def open_rex_window(state: State, wt: WorktreeEntry) -> None:
+    label = f"{os.path.basename(wt.path)} · {wt.branch}"[:128]
+    cmd = ["rex", "window", "new"]
+    if state.session_id:
+        cmd += ["-s", state.session_id]
+    cmd += ["-c", wt.path, label]
+    state.cmd_log = " ".join(cmd)
+    try:
+        proc = subprocess.run(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            errors="replace",
+            timeout=10,
+        )
+        if proc.returncode == 0:
+            state.cmd_error = False
+            state.status_msg = f"Opened tab: {label}"
+        else:
+            first = (proc.stderr.strip() or proc.stdout.strip() or "failed").splitlines()[0]
+            state.cmd_log = f"{state.cmd_log}  → {first}"
+            state.cmd_error = True
+            state.status_msg = f"Failed to open tab: {first}"
+    except Exception as exc:
+        state.cmd_log = f"{state.cmd_log}  → {exc}"
+        state.cmd_error = True
+        state.status_msg = f"Failed to open tab: {exc}"
+
+
+def do_worktree_new(win: curses.window, state: State) -> None:
+    branch = prompt_text(win, "New worktree branch")
+    if not branch:
+        return
+    slug = re.sub(r"[^a-z0-9]+", "-", branch.lower()).strip("-") or "wt"
+    target = os.path.join(os.path.dirname(state.root), f"{os.path.basename(state.root)}-{slug}")
+    ok, _, _ = log_git(state, ["worktree", "add", "-b", branch, target])
+    refresh_state(state)
+    if ok:
+        if prompt_confirm(win, f"Open {branch} in a new Rex tab?"):
+            open_rex_window(state, WorktreeEntry(path=target, branch=branch))
+        else:
+            state.status_msg = f"Worktree created: {target}"
+
+
+def do_worktree_remove(win: curses.window, state: State) -> None:
+    if not state.worktrees:
+        return
+    wt = state.worktrees[state.sel[6]]
+    if os.path.realpath(wt.path) == os.path.realpath(state.root):
+        state.status_msg = "Cannot remove the current worktree."
+        return
+    if not prompt_confirm(win, f"Remove worktree {wt.branch} ({os.path.basename(wt.path)})?"):
+        return
+    ok, _, _ = log_git(state, ["worktree", "remove", wt.path])
+    if ok:
+        state.status_msg = f"Removed worktree {wt.branch}"
+    refresh_state(state)
+
+
+def copy_to_clipboard(text: str) -> bool:
+    try:
+        subprocess.run(["pbcopy"], input=text, text=True, check=True, timeout=3)
+        return True
+    except Exception:
+        return False
+
+
+# ---------------------------------------------------------------------------
+# Main event loop
+# ---------------------------------------------------------------------------
+
+def main_loop(win: curses.window, root: str, session_id: Optional[str] = None) -> None:
+    curses.curs_set(0)
+    win.keypad(True)
+    init_colors()
+
+    state = State(root=root, session_id=session_id)
+    refresh_state(state)
+    # Land on the first actual file so the live diff shows immediately on open.
+    for i, row in enumerate(state.tree_rows):
+        if row.kind == "file":
+            state.sel[2] = i
+            update_diff(state, force=True)
+            break
+
+    while True:
+        draw(win, state)
+        state.status_msg = ""
+
+        try:
+            key = win.get_wch()
+        except KeyboardInterrupt:
+            return
+        except curses.error:
+            continue
+
+        if key == curses.KEY_RESIZE:
+            continue
+
+        # Quit
+        if key == "q":
+            return
+
+        # Direct panel jump: 0..6
+        if key in ("0", "1", "2", "3", "4", "5", "6"):
+            target = int(key)
+            if target == 0 and state.active_panel != 0:
+                state.prev_panel = state.active_panel
+            state.active_panel = target
+            update_diff(state)
+            continue
+
+        # Tab / Shift+Tab cycles left panels
+        if key == "\t":
+            cur = state.prev_panel if state.active_panel == 0 else state.active_panel
+            state.active_panel = (cur % 6) + 1
+            update_diff(state)
+            continue
+        if key == curses.KEY_BTAB:
+            cur = state.prev_panel if state.active_panel == 0 else state.active_panel
+            state.active_panel = 6 if cur == 1 else cur - 1
+            update_diff(state)
+            continue
+
+        # Move left / right between sidebar and diff preview
+        if key in ("l", curses.KEY_RIGHT) and state.active_panel != 0:
+            state.prev_panel = state.active_panel
+            state.active_panel = 0
+            continue
+        if key in ("h", curses.KEY_LEFT, "\x1b") and state.active_panel == 0:
+            state.active_panel = state.prev_panel
+            continue
+
+        # Scroll diff panel directly (or active panel)
+        if state.active_panel == 0:
+            h, _ = win.getmaxyx()
+            step = max(1, (h - 6) // 2)
+            if key in ("j", curses.KEY_DOWN):
+                state.diff_scroll += 1
+            elif key in ("k", curses.KEY_UP):
+                state.diff_scroll = max(0, state.diff_scroll - 1)
+            elif key in ("d", "\x04", curses.KEY_NPAGE):
+                state.diff_scroll += step
+            elif key in ("u", "\x15", curses.KEY_PPAGE):
+                state.diff_scroll = max(0, state.diff_scroll - step)
+            elif key == "g":
+                state.diff_scroll = 0
+            elif key == "G":
+                state.diff_scroll = max(0, len(state.diff_lines) - 1)
+            elif key == "r":
+                refresh_state(state)
+            continue
+
+        # Sidebar vertical navigation
+        cnt = panel_count(state, state.active_panel)
+        if key in ("j", curses.KEY_DOWN):
+            if cnt > 0:
+                state.sel[state.active_panel] = min(cnt - 1, state.sel[state.active_panel] + 1)
+                update_diff(state)
+            continue
+        if key in ("k", curses.KEY_UP):
+            if cnt > 0:
+                state.sel[state.active_panel] = max(0, state.sel[state.active_panel] - 1)
+                update_diff(state)
+            continue
+        if key == "\x04":  # Ctrl-D scrolls preview
+            state.diff_scroll += 10
+            continue
+        if key == "\x15":  # Ctrl-U scrolls preview
+            state.diff_scroll = max(0, state.diff_scroll - 10)
+            continue
+        if key == "g" and cnt > 0:
+            state.sel[state.active_panel] = 0
+            update_diff(state)
+            continue
+        if key == "G" and cnt > 0:
+            state.sel[state.active_panel] = cnt - 1
+            update_diff(state)
+            continue
+
+        # Global Git commands
+        if key == "r":
+            refresh_state(state)
+            state.status_msg = "Refreshed"
+            continue
+        if key == "f":
+            ok, _, _ = log_git(state, ["fetch", "--prune"])
+            if ok:
+                state.status_msg = "Fetched (--prune)"
+            refresh_state(state)
+            continue
+        if key == "p" and state.active_panel != 5:
+            ok, _, _ = log_git(state, ["pull", "--ff-only"])
+            if ok:
+                state.status_msg = "Pulled (--ff-only)"
+            refresh_state(state)
+            continue
+        if key == "P":
+            ok, _, _ = log_git(state, ["push"])
+            if ok:
+                state.status_msg = "Pushed"
+            refresh_state(state)
+            continue
+        if key == "c":
+            do_commit(win, state)
+            continue
+        if key == "s":
+            do_stash_push(win, state)
+            continue
+        if key == "w":
+            do_worktree_new(win, state)
+            continue
+
+        # Panel-specific actions
+        if state.active_panel == 2:
+            if key in (" ", "\n", "\r", curses.KEY_ENTER):
+                stage_toggle_selected(state)
+            elif key == "a":
+                stage_toggle_all(state)
+            elif key == "d":
+                order = ["auto", "unstaged", "staged", "head"]
+                state.diff_mode = order[(order.index(state.diff_mode) + 1) % len(order)]
+                update_diff(state, force=True)
+                state.status_msg = f"Diff mode: {state.diff_mode}"
+            elif key == "x":
+                do_discard(win, state)
+
+        elif state.active_panel == 3:
+            if key in ("\n", "\r", curses.KEY_ENTER, " "):
+                do_branch_switch(state)
+            elif key == "n":
+                do_branch_new(win, state)
+            elif key == "D":
+                do_branch_delete(win, state)
+
+        elif state.active_panel == 4:
+            if key in ("\n", "\r", curses.KEY_ENTER):
+                state.prev_panel = 4
+                state.active_panel = 0
+            elif key == "y" and state.commits:
+                sha = state.commits[state.sel[4]].sha
+                state.status_msg = f"Copied {sha}" if copy_to_clipboard(sha) else f"SHA: {sha}"
+
+        elif state.active_panel == 5:
+            if key in ("\n", "\r", curses.KEY_ENTER, "p"):
+                do_stash_pop(state)
+            elif key == "D":
+                do_stash_drop(win, state)
+
+        elif state.active_panel == 6:
+            if key in ("\n", "\r", curses.KEY_ENTER) and state.worktrees:
+                open_rex_window(state, state.worktrees[state.sel[6]])
+            elif key == "n":
+                do_worktree_new(win, state)
+            elif key == "D":
+                do_worktree_remove(win, state)
+            elif key == "y" and state.worktrees:
+                path = state.worktrees[state.sel[6]].path
+                state.status_msg = f"Copied {path}" if copy_to_clipboard(path) else path
+
+
+def main() -> int:
+    os.environ.setdefault("ESCDELAY", "25")
+    start = sys.argv[1] if len(sys.argv) > 1 else os.getcwd()
+    session_id = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] else None
+    root = find_repo_root(start)
+    if not root:
+        print(f"Not inside a Git repository: {start}", file=sys.stderr)
+        print("Press Enter to close...", file=sys.stderr)
+        try:
+            input()
+        except EOFError:
+            pass
+        return 1
+    curses.wrapper(main_loop, root, session_id)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

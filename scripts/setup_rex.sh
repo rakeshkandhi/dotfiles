@@ -22,6 +22,8 @@ _err()   { printf '\033[1;31m[ ERR]\033[0m  %s\n' "$*"; }
 REX_CONFIG_DIR="${HOME}/.config/rex"
 REX_CONFIG_DST="${REX_CONFIG_DIR}/init.lua"
 REPO_REX_LUA="${REPO_DIR}/rex/init.lua"
+REX_GIT_DST="${REX_CONFIG_DIR}/git.lua"
+REPO_REX_GIT_LUA="${REPO_DIR}/rex/git.lua"
 TIMESTAMP="$(date +%Y%m%d_%H%M%S)"
 # Rex keeps its terminal font in the app's preferences, not in init.lua.
 REX_DEFAULTS_DOMAIN="com.superlogical.rex"
@@ -67,8 +69,17 @@ main() {
         return 1
     fi
 
+    if [[ -f "${REPO_REX_GIT_LUA}" ]]; then
+        safe_symlink "${REPO_REX_GIT_LUA}" "${REX_GIT_DST}"
+    fi
+
     chmod +x "${SCRIPT_DIR}/rex-find"
     safe_symlink "${SCRIPT_DIR}/rex-find" "${HOME}/.local/bin/rex-find"
+
+    if [[ -f "${SCRIPT_DIR}/rex-git" ]]; then
+        chmod +x "${SCRIPT_DIR}/rex-git"
+        safe_symlink "${SCRIPT_DIR}/rex-git" "${HOME}/.local/bin/rex-git"
+    fi
 
     if [[ "$(uname -s)" == "Darwin" ]]; then
         defaults write "${REX_DEFAULTS_DOMAIN}" Workspace.terminalFontName -string "${REX_TERMINAL_FONT}"
