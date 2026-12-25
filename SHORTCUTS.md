@@ -24,11 +24,12 @@ The same keys work identically in Rex panes, tmux panes **and** Neovim splits �
 
 ### Rex
 
-| Shortcut | Action                                                                  |
-| :------- | :---------------------------------------------------------------------- |
-| `Cmd+P`  | Fuzzy-find a file in the focused pane's directory → open in **VS Code** |
-| `Cmd+O`  | Fuzzy-find a file → open in **Neovim** (in the popup)                   |
-| `Cmd+G`  | Toggle **Git Changes** (`rex-git`) floating TUI in the focused directory |
+| Shortcut      | Action                                                                    |
+| :------------ | :------------------------------------------------------------------------ |
+| `Cmd+P`       | Fuzzy-find a file in the focused pane's directory → open in **VS Code**   |
+| `Cmd+O`       | Fuzzy-find a file → open in **Neovim** (in the popup)                     |
+| `Cmd+G`       | Toggle **Git Changes** (`rex-git`) floating TUI in the focused directory  |
+| `Cmd+Shift+M` | Toggle the **System Monitor** (`rex-top`) floating block (needs Rex 1.1+) |
 
 #### Git Changes (`Cmd+G` — `rex-git`)
 
@@ -78,6 +79,28 @@ The same keys work identically in Rex panes, tmux panes **and** Neovim splits �
 | `[6]-Worktrees`   | `n`               | Create a new worktree + branch (offers to open in a new Rex tab)     |
 | `[6]-Worktrees`   | `D`               | Remove selected worktree (`y/N` confirm; skips current)              |
 | `[6]-Worktrees`   | `y`               | Copy worktree path (`pbcopy`)                                        |
+
+#### System Monitor (`Cmd+Shift+M` — `rex-top`)
+
+A native Rex block (`rex/top/`), so it needs **Rex 1.1 or later**; on older versions the shortcut does nothing. It shows CPU, memory, disk and network for this machine and for every Rex host in `rex/init.lua` that has these dotfiles installed too.
+
+| Shortcut                      | Action                                                                                     |
+| :---------------------------- | :----------------------------------------------------------------------------------------- |
+| `↑` / `↓` / `k` / `j`         | Select a process (the first press selects the top row)                                     |
+| `PgUp` / `PgDn` / `g` / `G`   | Move a page, or jump to the first / last process                                           |
+| `←` / `→` / `h` / `l` / `Tab` | Switch to the machine before / after                                                       |
+| `s` / `S`                     | Sort by the next / previous column (CPU, memory, PID, user, time, name)                    |
+| `r`                           | Reverse the sort order                                                                     |
+| `/`                           | Filter by name, user or PID as you type (`Enter` keeps it, `Esc` clears it)                |
+| `t`                           | Tree view: parents above their children                                                    |
+| `Enter`                       | Details of the selected process: command line, directory, start time                       |
+| `x` / `Delete`                | Signal menu for the selected process: TERM, KILL, INT, HUP, STOP, CONT                     |
+| `Space`                       | Pause / resume updates                                                                     |
+| `R`                           | Retry machines that could not be reached                                                   |
+| `?`                           | Show the keys                                                                              |
+| `Esc`                         | Close a box, then clear the selection, then clear the filter                               |
+| `q` / `Cmd+Shift+M`           | Close                                                                                      |
+| Mouse                         | Click a machine, a column heading (sort) or a process (again for details); scroll the list |
 
 ---
 

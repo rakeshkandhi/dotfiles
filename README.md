@@ -93,7 +93,7 @@ The install script performs the following in order:
 | **Vim**          | Symlinks [`vim/vimrc`](vim/vimrc) to `~/.vimrc`                                                                                                                                                         |
 | **tmux**         | Symlinks tmux config to `~/.config/tmux/`, installs TPM, and auto-installs plugins non-interactively                                                                                                    |
 | **Alacritty**    | Installs Alacritty if missing and symlinks its config to `~/.config/alacritty/`                                                                                                                         |
-| **Rex**          | Symlinks `rex/init.lua` to `~/.config/rex/init.lua` and `scripts/rex-find` to `~/.local/bin/rex-find`                                                                                                   |
+| **Rex**          | Symlinks `rex/init.lua`, `rex/git.lua` and `rex/top/` into `~/.config/rex/`, and `scripts/rex-find` and `scripts/rex-git` into `~/.local/bin/`                                                          |
 | **Starship**     | Installs **Starship prompt** (Linux only) and symlinks Catppuccin Mocha theme to `~/.config/starship.toml`                                                                                              |
 | **Shell**        | Configures `EDITOR=nvim`, aliases (`v`, plus `t` / `ta` on Linux), and full **fzf** integration (`eval`, `vf` / `fcd` / `fbr` / `fwt` / `fwa` / `fwr` / `fkill`, `cd **` / `kill **` completion) in `~/.zshrc` / `~/.bashrc` |
 | **Claude**       | Symlinks [`claude/statusline.sh`](claude/statusline.sh) to `~/.claude/statusline.sh` and sets `statusLine` in `~/.claude/settings.json` (other settings kept, old file backed up) |
@@ -317,7 +317,9 @@ dotfiles/
 ├── fzf/
 │   └── ignore              # Paths hidden from every fzf picker (shell + Rex)
 ├── rex/
-│   └── init.lua            # Rex keybindings, file picker, remote hosts
+│   ├── init.lua            # Rex keybindings, file picker, remote hosts
+│   ├── git.lua             # Cmd+G launcher for rex-git
+│   └── top/                # rex-top: system monitor block (Cmd+Shift+M, Rex 1.1+)
 ├── starship/
 │   └── starship.toml       # Catppuccin Mocha prompt theme (Linux)
 ├── vim/
@@ -352,7 +354,7 @@ dotfiles/
 | :-------- | :------------------------ | :------------------------------------------------------------------------- |
 | Alacritty | `~/.config/alacritty/`    | Symlink → this repo's `alacritty/`                                         |
 | tmux      | `~/.config/tmux/`         | Symlink → this repo's `tmux/`                                              |
-| Rex       | `~/.config/rex/init.lua`  | Symlink → this repo's `rex/init.lua`                                       |
+| Rex       | `~/.config/rex/init.lua`  | Symlink → this repo's `rex/init.lua` (also `git.lua` and the `top/` folder) |
 | Neovim    | `~/.config/nvim/`         | Git clone from [`rakeshkandhi/nvim`](https://github.com/rakeshkandhi/nvim) |
 | Vim       | `~/.vimrc`                | Symlink → this repo's `vim/vimrc`                                          |
 | Starship  | `~/.config/starship.toml` | Symlink → this repo's `starship/starship.toml` (Linux)                     |

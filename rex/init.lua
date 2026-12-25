@@ -96,6 +96,25 @@ dofile(HOME .. "/.config/rex/git.lua").setup({
 })
 
 -- ==============================================================================
+-- System Monitor (rex-top, a native Rex block — needs Rex 1.1 or later)
+-- ==============================================================================
+-- Single shortcut toggles a btop-style monitor: CPU, memory, disk and network
+-- of this machine and of every remote host below that has this config too,
+-- with a process table that can filter, sort and send signals. The block
+-- lives in rex/top/, which setup_rex.sh symlinks to ~/.config/rex/top.
+-- Set view = "split" to dock it as a split pane instead of a floating overlay.
+package.path = package.path .. ";" .. HOME .. "/.config/rex/?.lua;" .. HOME .. "/.config/rex/?/init.lua"
+local has_top, top = pcall(require, "top")
+if has_top then
+	top.setup({
+		key = "cmd+shift+m",
+		view = "float",
+	})
+else
+	rex.log("warn", "rex-top is not linked into ~/.config/rex/top; run scripts/setup_rex.sh")
+end
+
+-- ==============================================================================
 -- Remote Hosts
 -- ==============================================================================
 rex.host({

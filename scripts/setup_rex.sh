@@ -3,7 +3,10 @@
 # setup_rex.sh — Rex Terminal Multiplexer Configuration Setup
 # ==============================================================================
 # • Symlinks repo rex/init.lua   → ~/.config/rex/init.lua
+# • Symlinks repo rex/git.lua    → ~/.config/rex/git.lua  (rex-git launcher)
+# • Symlinks repo rex/top/       → ~/.config/rex/top      (rex-top monitor block)
 # • Symlinks scripts/rex-find    → ~/.local/bin/rex-find (file picker popup)
+# • Symlinks scripts/rex-git     → ~/.local/bin/rex-git  (Git TUI)
 # • Sets the terminal font to OpenMono Nerd (macOS app preference)
 # ==============================================================================
 set -euo pipefail
@@ -24,6 +27,8 @@ REX_CONFIG_DST="${REX_CONFIG_DIR}/init.lua"
 REPO_REX_LUA="${REPO_DIR}/rex/init.lua"
 REX_GIT_DST="${REX_CONFIG_DIR}/git.lua"
 REPO_REX_GIT_LUA="${REPO_DIR}/rex/git.lua"
+REX_TOP_DST="${REX_CONFIG_DIR}/top"
+REPO_REX_TOP="${REPO_DIR}/rex/top"
 TIMESTAMP="$(date +%Y%m%d_%H%M%S)"
 # Rex keeps its terminal font in the app's preferences, not in init.lua.
 REX_DEFAULTS_DOMAIN="com.superlogical.rex"
@@ -71,6 +76,10 @@ main() {
 
     if [[ -f "${REPO_REX_GIT_LUA}" ]]; then
         safe_symlink "${REPO_REX_GIT_LUA}" "${REX_GIT_DST}"
+    fi
+
+    if [[ -d "${REPO_REX_TOP}" ]]; then
+        safe_symlink "${REPO_REX_TOP}" "${REX_TOP_DST}"
     fi
 
     chmod +x "${SCRIPT_DIR}/rex-find"
