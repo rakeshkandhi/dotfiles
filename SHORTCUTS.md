@@ -71,14 +71,16 @@ The same keys work identically in Rex panes, tmux panes **and** Neovim splits â€
 | `[3]-Branches`    | `n`               | Create & switch to a new branch                                      |
 | `[3]-Branches`    | `D`               | Delete selected branch (`y/N` confirm)                               |
 | `[4]-Commits`     | `Enter` / `l`     | Inspect selected commit diff in panel `0`                            |
-| `[4]-Commits`     | `y`               | Copy short commit SHA (`pbcopy`)                                     |
+| `[4]-Commits`     | `y`               | Copy short commit SHA to the clipboard                               |
 | `[5]-Stash`       | `s`               | Stash current changes                                                |
 | `[5]-Stash`       | `Enter` / `p`     | Pop selected stash                                                   |
 | `[5]-Stash`       | `D`               | Drop selected stash (`y/N` confirm)                                  |
 | `[6]-Worktrees`   | `Enter`           | Open selected worktree in a new Rex tab                              |
 | `[6]-Worktrees`   | `n`               | Create a new worktree + branch (offers to open in a new Rex tab)     |
 | `[6]-Worktrees`   | `D`               | Remove selected worktree (`y/N` confirm; skips current)              |
-| `[6]-Worktrees`   | `y`               | Copy worktree path (`pbcopy`)                                        |
+| `[6]-Worktrees`   | `y`               | Copy worktree path to the clipboard                                  |
+
+`y` uses `pbcopy` on macOS. On Linux it uses `wl-copy`, `xclip` or `xsel` when a display is available, and otherwise sends the text to your terminal with OSC 52 (the terminal must support it).
 
 #### System Monitor (`Cmd+Shift+M` â€” `rex-top`)
 
