@@ -31,10 +31,10 @@ fi
 # Common packages across all platforms
 # Neovim is intentionally excluded — it's installed separately by install_neovim()
 # so we always get a current release instead of whatever an OS repo has cached.
-COMMON_PKGS=(git curl wget ripgrep fzf fd lazygit)
+COMMON_PKGS=(git curl wget ripgrep fzf fd jq)
 
 # macOS-only (via Homebrew)
-BREW_EXTRAS=(node lua luarocks)
+BREW_EXTRAS=(lazygit node lua luarocks)
 
 # Linux-only extras (tmux: macOS uses Rex as its multiplexer)
 LINUX_EXTRAS=(tmux build-essential unzip fontconfig)
@@ -44,6 +44,13 @@ LINUX_EXTRAS=(tmux build-essential unzip fontconfig)
 # ---------------------------------------------------------------------------
 is_installed() {
     command -v "$1" &>/dev/null
+}
+
+# Print the latest release tag of GitHub repo $1, or nothing if GitHub can't be
+# reached (offline, rate limit). Never fails, so callers can test for empty.
+latest_release_tag() {
+    curl -fsSL "https://api.github.com/repos/$1/releases/latest" \
+        | sed -nE 's/.*"tag_name": *"([^"]+)".*/\1/p' || true
 }
 
 install_homebrew() {
@@ -113,20 +120,32 @@ install_with_apt() {
 
     if [[ ${#to_install[@]} -eq 0 ]]; then
         _ok "All apt packages already installed"
-        return 0
+    else
+        _info "Installing: ${to_install[*]}"
+        sudo apt install -y "${to_install[@]}"
+        _ok "apt packages installed"
     fi
 
-    _info "Installing: ${to_install[*]}"
-    sudo apt install -y "${to_install[@]}"
-    _ok "apt packages installed"
-
-    # lazygit (not in default Ubuntu repos)
+    # Installed on its own: older Ubuntu/Debian releases don't package lazygit,
+    # and one unknown name makes apt refuse the whole list.
     if ! is_installed lazygit; then
-        _info "Installing lazygit from GitHub releases …"
-        local lg_version
-        lg_version="$(curl -fsSL https://api.github.com/repos/jesseduffield/lazygit/releases/latest | grep '"tag_name"' | sed -E 's/.*"v([^"]+)".*/\1/')"
-        curl -fsSL "https://github.com/jesseduffield/lazygit/releases/download/v${lg_version}/lazygit_${lg_version}_Linux_x86_64.tar.gz" | sudo tar xz -C /usr/local/bin lazygit
+        sudo apt install -y lazygit 2>/dev/null || install_lazygit_release
+    fi
+}
+
+install_lazygit_release() {
+    _info "Installing lazygit from GitHub releases …"
+    local tag arch
+    tag="$(latest_release_tag jesseduffield/lazygit)"
+    case "$(uname -m)" in
+        aarch64|arm64) arch="arm64"  ;;
+        *)             arch="x86_64" ;;
+    esac
+    if [[ -n "${tag}" ]] && curl -fsSL "https://github.com/jesseduffield/lazygit/releases/download/${tag}/lazygit_${tag#v}_linux_${arch}.tar.gz" \
+        | sudo tar xz -C /usr/local/bin lazygit; then
         _ok "lazygit installed"
+    else
+        _warn "Could not download lazygit — skipping (install manually)"
     fi
 }
 
@@ -165,9 +184,11 @@ install_with_dnf() {
     # lazygit via copr
     if ! is_installed lazygit; then
         _info "Installing lazygit via COPR …"
-        sudo dnf copr enable -y atim/lazygit
-        sudo dnf install -y lazygit
-        _ok "lazygit installed"
+        if sudo dnf copr enable -y atim/lazygit && sudo dnf install -y lazygit; then
+            _ok "lazygit installed"
+        else
+            _warn "Could not install lazygit — skipping (install manually)"
+        fi
     fi
 }
 
@@ -175,7 +196,7 @@ install_with_dnf() {
 # Install via pacman (Arch)
 # ---------------------------------------------------------------------------
 install_with_pacman() {
-    local pkgs=("${COMMON_PKGS[@]}" tmux base-devel unzip fontconfig nodejs npm)
+    local pkgs=("${COMMON_PKGS[@]}" lazygit tmux base-devel unzip fontconfig nodejs npm)
     # Remove build-essential (Arch uses base-devel)
     pkgs=("${pkgs[@]/build-essential/}")
 
@@ -273,7 +294,7 @@ remove_os_neovim_package() {
 # ---------------------------------------------------------------------------
 install_neovim() {
     local latest
-    latest="$(curl -fsSL https://api.github.com/repos/neovim/neovim/releases/latest | grep '"tag_name"' | sed -E 's/.*"(v[^"]+)".*/\1/')"
+    latest="$(latest_release_tag neovim/neovim)"
 
     if [[ -z "${latest}" ]]; then
         _warn "Could not determine latest Neovim release — leaving existing install as-is"
@@ -347,10 +368,10 @@ install_lua_language_server() {
     fi
 
     local latest
-    latest="$(curl -fsSL https://api.github.com/repos/LuaLS/lua-language-server/releases/latest | grep '"tag_name"' | sed -E 's/.*"([^"]+)".*/\1/')"
+    latest="$(latest_release_tag LuaLS/lua-language-server)"
     if [[ -z "${latest}" ]]; then
         _warn "Could not determine latest lua-language-server release — skipping"
-        return 1
+        return 0
     fi
 
     local os_part arch tarball
@@ -373,7 +394,7 @@ install_lua_language_server() {
 
     if ! curl -fsSL "https://github.com/LuaLS/lua-language-server/releases/download/${latest}/${tarball}" -o "/tmp/${tarball}"; then
         _warn "Could not download ${tarball} — skipping lua-language-server (install manually)"
-        return 1
+        return 0
     fi
     tar xzf "/tmp/${tarball}" -C "${install_root}"
     rm -f "/tmp/${tarball}"
@@ -447,7 +468,10 @@ install_lsp_tools() {
             macos-x86_64)        stylua_asset="stylua-macos-x86_64.zip"  ;;
             macos-arm64|macos-aarch64) stylua_asset="stylua-macos-aarch64.zip" ;;
         esac
-        [[ -n "${stylua_asset:-}" ]] && install_binary_from_zip_release stylua JohnnyMorganz/StyLua "${stylua_asset}"
+        if [[ -n "${stylua_asset:-}" ]]; then
+            # Prints its own warning when it fails; the other tools still install.
+            install_binary_from_zip_release stylua JohnnyMorganz/StyLua "${stylua_asset}" || true
+        fi
     fi
 
     if ! is_installed ruff; then

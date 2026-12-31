@@ -89,7 +89,7 @@ The install script performs the following in order:
 | **OS Detection** | Auto-detects macOS or Linux distro (Ubuntu/Debian, Fedora, Arch) and selects the correct package manager                                                                                                |
 | **Dependencies** | Installs core tools via `brew` / `apt` / `dnf` / `pacman`: Neovim, tmux, ripgrep, fd, lazygit, and more                                                                                                 |
 | **Fonts**        | Downloads and installs **OpenMono** and **OpenMono Nerd** from the [openmono](https://github.com/anomalyco/openmono) releases                                                                         |
-| **Neovim**       | Clones [`rakeshkandhi/nvim`](https://github.com/rakeshkandhi/nvim) to `~/.config/nvim` (with HTTPS fallback) — Lazy.nvim auto-installs all plugins on first launch                                      |
+| **Neovim**       | Clones [`rakeshkandhi/nvim`](https://github.com/rakeshkandhi/nvim) to `~/.config/nvim` (with HTTPS fallback) — plugins are installed with Neovim's built-in `vim.pack`                                   |
 | **Vim**          | Symlinks [`vim/vimrc`](vim/vimrc) to `~/.vimrc`                                                                                                                                                         |
 | **tmux**         | Symlinks tmux config to `~/.config/tmux/`, installs TPM, and auto-installs plugins non-interactively                                                                                                    |
 | **Alacritty**    | Installs Alacritty if missing and symlinks its config to `~/.config/alacritty/`                                                                                                                         |
@@ -104,7 +104,7 @@ The install script performs the following in order:
 After the script completes:
 
 1. **Restart your terminal** (or source your shell rc file)
-2. **Open Neovim** — plugins auto-install via Lazy.nvim on first launch
+2. **Open Neovim** — plugins are already installed (`vim.pack`)
 
 ---
 
@@ -137,7 +137,7 @@ cd /path/to/dotfiles
 ### 4. Post-update steps
 
 1. **Reload tmux config** — press `prefix + r` or restart tmux
-2. **Open Neovim** — Lazy.nvim will show if plugins need updating (`:Lazy update`)
+2. **Open Neovim** — run `:lua vim.pack.update()` to update plugins, review the list, then `:write` to apply
 
 ---
 
@@ -458,12 +458,12 @@ OpenMono Nerd must be set as your terminal font:
 <details>
 <summary><strong>Neovim plugins not installing</strong></summary>
 
-1. Open Neovim and run `:Lazy` to open the plugin manager
-2. Press `I` to install missing plugins or `U` to update
+1. Open Neovim — missing plugins are installed on startup
+2. Run `:lua vim.pack.update()`, then `:write` to apply the updates
 3. If issues persist, remove the plugin cache and restart:
    ```bash
-   rm -rf ~/.local/share/nvim/lazy
-   nvim  # Lazy.nvim will re-install everything
+   rm -rf ~/.local/share/nvim/site/pack/core
+   ./install.sh --only nvim  # re-installs the plugins and rebuilds telescope-fzf-native
    ```
 
 </details>
