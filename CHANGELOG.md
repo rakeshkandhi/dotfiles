@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `rex-git` can copy a branch name: press `y` on a branch in the `[3]-Branches` panel.
+
 ## [1.0.2] - 2026-12-31
 
 Rex gains a built-in system monitor, Claude Code and agy get matching status lines, and the font is now OpenMono. Re-running the installer on a machine set up under the old repo name now updates its shell settings cleanly, and `rex-git` can copy on Linux.
