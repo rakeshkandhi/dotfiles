@@ -50,9 +50,9 @@ Tmux is managed via **TPM (Tmux Plugin Manager)**. Plugins are defined in [`tmux
 
 ---
 
-## ⚡ 2. Neovim Extensions & Plugins (Lazy.nvim)
+## ⚡ 2. Neovim Extensions & Plugins (vim.pack)
 
-Neovim plugins are managed by **Lazy.nvim** in the [`rakeshkandhi/nvim`](https://github.com/rakeshkandhi/nvim) configuration repo.
+Neovim plugins are managed by Neovim's built-in **vim.pack** in the [`rakeshkandhi/nvim`](https://github.com/rakeshkandhi/nvim) configuration repo.
 
 ---
 

@@ -7,8 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-31
+
+`rex-git` no longer discards or overwrites changes in files you didn't pick, and it opens in repos with new images or other binary files. The installer now gets through on more Linux releases, new Apple Silicon Macs and when GitHub can't be reached.
+
 ### Added
 - `rex-git` can copy a branch name: press `y` on a branch in the `[3]-Branches` panel.
+- `jq` is installed with the other tools; the `agy` status line needs it.
+
+### Changed
+- `rex-git` no longer stops a commit, fetch, pull or push after 30 seconds. `Ctrl-C` cancels it. If Git needs a password, the command fails with a message instead of waiting unseen.
+- `rex-git` lists the files inside a new folder instead of the folder, and in a very short window shows only the focused panel.
+
+### Fixed
+- **`rex-git` lost changes in other files:** discarding `app/[id]/page.tsx` also discarded `app/i/page.tsx`, because Git read the brackets as a pattern. Staging and diffs had the same problem.
+- `rex-git` refuses a discard that would replace a file created since at a renamed or deleted path, or empty a file added with `git add -N`.
+- `rex-git` crashed when a new binary file, such as an image, was selected.
+- `rex-git` unstages and discards both sides of a rename, can unstage in a repo with no commits, and handles file names that are not valid UTF-8.
+- `fwa` works in zsh; it failed with "command not found: git". `fwa`, `fwt`, `fwr` and `fbr` work when a path contains spaces.
+- fzf shortcuts work with older fzf versions (Ubuntu 24.04, Debian 12), which refused to start because of a colour setting.
+- The installer no longer fails when `lazygit` isn't in the system's packages, installs the right build on ARM, and carries on with a warning when GitHub can't be reached.
+- On a new Apple Silicon Mac, the installer and zsh find Homebrew right after it is installed.
+
+### Security
+- tmux no longer runs shell commands contained in the current folder's name.
 
 ## [1.0.2] - 2026-12-31
 

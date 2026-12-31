@@ -351,6 +351,13 @@ build_config_block() {
         prompt_block=$'\n'"${prompt_block}"$'\n'
     fi
 
+    # Homebrew on Apple Silicon is outside the default PATH. Must come before
+    # anything below that looks for fzf, fd or bat.
+    local brew_block=""
+    if [[ "${OS_TYPE}" == "macos" ]]; then
+        brew_block=$'\nif ! command -v brew >/dev/null 2>&1 && [ -x /opt/homebrew/bin/brew ]; then\n  eval "$(/opt/homebrew/bin/brew shellenv)"\nfi\n'
+    fi
+
     cat << EOF
 # >>> dotfiles >>>
 # User-local binaries (~/.local/bin)
@@ -358,7 +365,7 @@ case ":\${PATH}:" in
   *:"\${HOME}/.local/bin":*) ;;
   *) export PATH="\${HOME}/.local/bin:\${PATH}" ;;
 esac
-
+${brew_block}
 export EDITOR="nvim"
 export VISUAL="nvim"
 alias v="nvim"
@@ -393,8 +400,11 @@ export FZF_DEFAULT_OPTS="\\
   --bind ctrl-u:preview-page-up,ctrl-d:preview-page-down \\
   --color=bg+:#313244,bg:#1e1e2e,spinner:#f5e0dc,hl:#f38ba8 \\
   --color=fg:#cdd6f4,header:#f38ba8,info:#cba6f7,pointer:#f5e0dc \\
-  --color=marker:#b4befe,fg+:#cdd6f4,prompt:#cba6f7,hl+:#f38ba8 \\
-  --color=selected-bg:#45475a"
+  --color=marker:#b4befe,fg+:#cdd6f4,prompt:#cba6f7,hl+:#f38ba8"
+# Older fzf (Ubuntu 24.04, Debian 12) refuses to start on a colour it doesn't know
+if printf 'x' | FZF_DEFAULT_OPTS="" fzf --color=selected-bg:#45475a --filter=x >/dev/null 2>&1; then
+  export FZF_DEFAULT_OPTS="\${FZF_DEFAULT_OPTS} --color=selected-bg:#45475a"
+fi
 export FZF_CTRL_T_OPTS="--preview '\${_FZF_FILE_PREVIEW}' --preview-window=right:60%:wrap"
 export FZF_ALT_C_OPTS="--preview 'ls -la {}' --preview-window=right:50%:wrap"
 
@@ -448,7 +458,7 @@ fbr() {
   fi
 
   wt_path="\$(git worktree list --porcelain \\
-    | awk -v want="refs/heads/\${local_name}" '/^worktree /{wt=\$2} /^branch /{if (\$2==want) print wt}')"
+    | awk -v want="refs/heads/\${local_name}" '/^worktree /{wt=substr(\$0,10)} /^branch /{if (\$2==want) print wt}')"
 
   if [ -n "\${wt_path}" ] && [ "\${wt_path}" != "\$(git rev-parse --show-toplevel)" ]; then
     echo "'\${local_name}' is checked out in another worktree — switching there:"
@@ -460,16 +470,27 @@ fbr() {
   fi
 }
 
+# One line per worktree, main one first: path <Tab> HEAD <Tab> branch.
+# Tab-separated so paths can contain spaces.
+_dev_env_worktrees() {
+  git worktree list --porcelain | awk '
+    /^worktree /{wt=substr(\$0,10); head=""; br="(detached HEAD)"}
+    /^HEAD /{head=substr(\$2,1,7)}
+    /^branch /{br="[" substr(\$2,12) "]"}
+    /^bare\$/{br="(bare)"}
+    /^\$/{print wt "\t" head "\t" br}'
+}
+
 # fwt — fuzzy-switch between existing git worktrees (path, HEAD, branch shown)
-#   fwt           pick a worktree from \`git worktree list\` and cd into it
+#   fwt           pick a worktree and cd into it
 fwt() {
   git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo "fwt: not a git repository" >&2; return 1; }
   local line dir
-  line="\$(git worktree list \\
-    | fzf --preview 'git -C {1} log --color=always --oneline --graph --date=short --pretty=format:"%C(auto)%h %ad %s" | head -200' \\
+  line="\$(_dev_env_worktrees \\
+    | fzf --delimiter='\t' --preview 'git -C {1} log --color=always --oneline --graph --date=short --pretty=format:"%C(auto)%h %ad %s" | head -200' \\
           --preview-window=right:60%:wrap)" || return
   [ -z "\${line}" ] && return
-  dir="\$(awk '{print \$1}' <<< "\${line}")"
+  dir="\${line%%\$'\t'*}"
   cd "\${dir}"
 }
 
@@ -488,27 +509,28 @@ fwa() {
     [ -z "\${branch}" ] && return
   fi
 
-  local main_root worktrees_dir local_name path
+  # Not "path": in zsh that is PATH itself, and git would no longer be found.
+  local main_root worktrees_dir local_name wt_dir
   local -a cmd
-  main_root="\$(git worktree list --porcelain | awk '/^worktree /{print \$2; exit}')"
+  main_root="\$(git worktree list --porcelain | awk '/^worktree /{print substr(\$0,10); exit}')"
   worktrees_dir="\$(dirname "\${main_root}")/\$(basename "\${main_root}").worktrees"
 
   if git show-ref --verify --quiet "refs/heads/\${branch}"; then
     local_name="\${branch}"
-    path="\${worktrees_dir}/\${local_name//\//-}"
-    cmd=(git worktree add "\${path}" "\${branch}")
+    wt_dir="\${worktrees_dir}/\${local_name//\//-}"
+    cmd=(git worktree add "\${wt_dir}" "\${branch}")
   elif git show-ref --verify --quiet "refs/remotes/\${branch}"; then
     local_name="\${branch#*/}"
-    path="\${worktrees_dir}/\${local_name//\//-}"
-    cmd=(git worktree add --track -b "\${local_name}" "\${path}" "\${branch}")
+    wt_dir="\${worktrees_dir}/\${local_name//\//-}"
+    cmd=(git worktree add --track -b "\${local_name}" "\${wt_dir}" "\${branch}")
   else
-    path="\${worktrees_dir}/\${branch//\//-}"
-    cmd=(git worktree add -b "\${branch}" "\${path}")
+    wt_dir="\${worktrees_dir}/\${branch//\//-}"
+    cmd=(git worktree add -b "\${branch}" "\${wt_dir}")
   fi
 
   mkdir -p "\${worktrees_dir}"
   echo "+ \${cmd[*]}"
-  "\${cmd[@]}" && cd "\${path}"
+  "\${cmd[@]}" && cd "\${wt_dir}"
 }
 
 
@@ -519,13 +541,12 @@ fwr() {
   git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo "fwr: not a git repository" >&2; return 1; }
   local main_root force=() line dir
   [ "\${1:-}" = "-f" ] && force=(--force)
-  main_root="\$(git worktree list --porcelain | awk '/^worktree /{print \$2; exit}')"
-  line="\$(git worktree list \\
-    | awk -v main="\${main_root}" '\$1 != main' \\
-    | fzf --preview 'git -C {1} log --color=always --oneline --graph --date=short --pretty=format:"%C(auto)%h %ad %s" | head -200' \\
+  main_root="\$(git worktree list --porcelain | awk '/^worktree /{print substr(\$0,10); exit}')"
+  line="\$(_dev_env_worktrees | tail -n +2 \\
+    | fzf --delimiter='\t' --preview 'git -C {1} log --color=always --oneline --graph --date=short --pretty=format:"%C(auto)%h %ad %s" | head -200' \\
           --preview-window=right:60%:wrap)" || return
   [ -z "\${line}" ] && return
-  dir="\$(awk '{print \$1}' <<< "\${line}")"
+  dir="\${line%%\$'\t'*}"
   case "\${PWD}/" in "\${dir}"/*) cd "\${main_root}" ;; esac
   git worktree remove "\${force[@]}" "\${dir}"
 }

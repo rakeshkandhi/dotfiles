@@ -46,6 +46,12 @@ detect_os() {
         Darwin)
             OS_TYPE="macos"
             PKG_MANAGER="brew"
+            # Homebrew on Apple Silicon lives outside the default PATH. Added even
+            # before it exists, so every step after its install can find brew.
+            case ":${PATH}:" in
+                *:/opt/homebrew/bin:*) ;;
+                *) export PATH="${PATH}:/opt/homebrew/bin" ;;
+            esac
             LINUX_DISTRO=""
             ;;
         Linux)

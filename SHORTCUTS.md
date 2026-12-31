@@ -58,6 +58,7 @@ The same keys work identically in Rex panes, tmux panes **and** Neovim splits â€
 | `c`      | Commit staged changes (inline message prompt)                             |
 | `s`      | Stash current changes (optional message)                                  |
 | `w`      | Create a new worktree + branch (offers to open in a new Rex tab)          |
+| `Ctrl-C` | Cancel a running commit, fetch, pull or push (otherwise quits)            |
 
 **Panel-Specific Actions**
 
