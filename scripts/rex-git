@@ -691,7 +691,7 @@ def context_hints(panel: int) -> str:
     if panel == 2:
         return "Space: stage | a: all | d: mode | c: commit | x: discard | s: stash | q: quit"
     if panel == 3:
-        return "Enter: switch | n: new | D: delete | f: fetch | p/P: pull/push | q: quit"
+        return "Enter: switch | n: new | D: delete | y: copy name | p/P: pull/push | q: quit"
     if panel == 4:
         return "Enter/l: inspect | y: copy sha | r: refresh | q: quit"
     if panel == 5:
@@ -1252,6 +1252,9 @@ def main_loop(win: curses.window, root: str, session_id: Optional[str] = None) -
                 do_branch_new(win, state)
             elif key == "D":
                 do_branch_delete(win, state)
+            elif key == "y" and state.branches:
+                name = state.branches[state.sel[3]].name
+                state.status_msg = f"Copied {name}" if copy_to_clipboard(name) else name
 
         elif state.active_panel == 4:
             if key in ("\n", "\r", curses.KEY_ENTER):
