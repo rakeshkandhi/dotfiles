@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-31
+
+Rex gains a built-in system monitor, Claude Code and agy get matching status lines, and the font is now OpenMono. Re-running the installer on a machine set up under the old repo name now updates its shell settings cleanly, and `rex-git` can copy on Linux.
+
 ### Added
 - **rex-top system monitor** (`rex/top/`, `Cmd+Shift+M`): a btop-style monitor written as a native Rex block in Lua, with no packages to install. It shows CPU, memory, swap, disk and network with history graphs (per-core load on Linux), and a process table that sorts, filters, shows a parent/child tree, opens a process's details and sends it a signal (TERM, KILL, INT, HUP, STOP, CONT) after you pick one from a menu. Every Rex host listed in `rex/init.lua` that has these dotfiles shows up as another machine in the same block, and a signal can be sent there too. Readings come from the tools each system ships with (`ps`, `vm_stat`, `iostat`, `netstat` on macOS; `/proc` on Linux). `setup_rex.sh` links `rex/top/` to `~/.config/rex/top`. **Needs Rex 1.1 or later**: on older versions `rex/init.lua` logs a warning and skips it. Tests: `luajit rex/top/test/model_test.lua`.
 - **Claude Code status line** (`claude/`, `scripts/setup_claude.sh`): two-line status line with model, folder, branch, effort, 5-hour and 7-day limits, context bar, tokens, cost and session time. The new `claude` step (`--only claude` / `--no-claude`) links `claude/statusline.sh` into `~/.claude/` and sets `statusLine` in `settings.json`, keeping the other settings and backing up the old file. `claude/statusline.ps1` is the Windows copy, set up by hand (see README).
@@ -17,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - `install_fonts.sh` stopped after copying the first font file: `((font_count++))` returns status 1 when the count is 0, which `set -e` treats as a failure.
+- `setup_shell.sh` now replaces a block written under the old `dev-env-setup` markers instead of appending a second one, and removes duplicates left by earlier runs. It keeps a symlinked rc file as a symlink, and stops without changing the file when a block has no end marker.
+- `rex-git` can copy SHAs and paths on Linux: it uses `wl-copy`, `xclip` or `xsel` when a display is available, and OSC 52 otherwise.
 
 ## [1.0.1] - 2026-11-25
 
