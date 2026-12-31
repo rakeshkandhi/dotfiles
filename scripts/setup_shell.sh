@@ -52,6 +52,9 @@ FZF_IGNORE_FILE="$(cd "${SCRIPT_DIR}/.." && pwd)/fzf/ignore"
 FZF_CACHE_DIR="${HOME}/.cache/fzf"
 BLOCK_START="# >>> dotfiles >>>"
 BLOCK_END="# <<< dotfiles <<<"
+# Markers written before the repo was renamed; such blocks are replaced too.
+LEGACY_BLOCK_START="# >>> dev-env-setup >>>"
+LEGACY_BLOCK_END="# <<< dev-env-setup <<<"
 
 # Distro-packaged fzf shell scripts (Ubuntu/Debian first)
 FZF_SHELL_SEARCH_PATHS=(
@@ -558,19 +561,33 @@ upsert_rc_block() {
     tmp_block="$(mktemp)"
     printf '%s\n' "${config}" > "${tmp_block}"
 
-    if grep -qF "${BLOCK_START}" "${rc_file}"; then
+    if grep -qF -e "${BLOCK_START}" -e "${LEGACY_BLOCK_START}" "${rc_file}"; then
         _info "Updating existing dotfiles configuration in ${rc_file} …"
-        awk -v start="${BLOCK_START}" -v end="${BLOCK_END}" -v blockfile="${tmp_block}" '
-            index($0, start) {
+        # The first managed block is replaced; any further one is dropped.
+        # A block with no end marker fails, rather than dropping the lines after it.
+        if ! awk -v start="${BLOCK_START}" -v end="${BLOCK_END}" \
+            -v old_start="${LEGACY_BLOCK_START}" -v old_end="${LEGACY_BLOCK_END}" \
+            -v blockfile="${tmp_block}" '
+            index($0, start) || index($0, old_start) {
+                if (!printing) exit 1
                 printing=0
-                while ((getline line < blockfile) > 0) print line
-                close(blockfile)
+                if (!written++) {
+                    while ((getline line < blockfile) > 0) print line
+                    close(blockfile)
+                }
                 next
             }
-            index($0, end) { printing=1; next }
+            index($0, end) || index($0, old_end) { printing=1; next }
             printing { print }
-        ' printing=1 "${rc_file}" > "${tmp_rc}"
-        mv "${tmp_rc}" "${rc_file}"
+            END { if (!printing) exit 1 }
+        ' printing=1 "${rc_file}" > "${tmp_rc}"; then
+            rm -f "${tmp_rc}" "${tmp_block}"
+            _err "${rc_file} has a dotfiles block with no end marker (${BLOCK_END}); fix it and re-run. Nothing was changed."
+            return 1
+        fi
+        # Write through the existing file so a symlinked rc file stays a symlink.
+        cat "${tmp_rc}" > "${rc_file}"
+        rm -f "${tmp_rc}"
         _ok "Updated shell configuration in ${rc_file}"
     else
         _info "Appending dotfiles configuration to ${rc_file} …"
