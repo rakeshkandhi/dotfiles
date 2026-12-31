@@ -70,6 +70,7 @@ The same keys work identically in Rex panes, tmux panes **and** Neovim splits â€
 | `[3]-Branches`    | `Enter` / `Space` | Switch to selected branch                                            |
 | `[3]-Branches`    | `n`               | Create & switch to a new branch                                      |
 | `[3]-Branches`    | `D`               | Delete selected branch (`y/N` confirm)                               |
+| `[3]-Branches`    | `y`               | Copy branch name to the clipboard                                    |
 | `[4]-Commits`     | `Enter` / `l`     | Inspect selected commit diff in panel `0`                            |
 | `[4]-Commits`     | `y`               | Copy short commit SHA to the clipboard                               |
 | `[5]-Stash`       | `s`               | Stash current changes                                                |
